@@ -64,8 +64,11 @@ if CommandLine.arguments.contains("--test") {
     let core = SelfTests.run(), mac = MacTests.run()
     exit(core && mac ? 0 : 1)
 }
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.setActivationPolicy(.regular)
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    // NSApplication does not retain its delegate.
+    withExtendedLifetime(delegate) { app.run() }
+}
