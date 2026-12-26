@@ -1,0 +1,17 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "io.github.mimorakun.rumblepiano"
+    compileSdk 36
+    defaultConfig {
+        applicationId "io.github.mimorakun.rumblepiano"
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName "4.3"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

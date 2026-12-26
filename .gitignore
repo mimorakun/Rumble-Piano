@@ -2,3 +2,7 @@
 *.pdb
 bin/
 obj/
+.gradle/
+build/
+local.properties
+*.apk
