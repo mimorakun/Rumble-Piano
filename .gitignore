@@ -2,3 +2,5 @@
 *.pdb
 bin/
 obj/
+*.app/
+.DS_Store
