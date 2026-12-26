@@ -17,7 +17,10 @@ def nodes():
     sys.exit("FAIL  uiautomator")
 
 def find(label):
-    for n in nodes():
+    all = nodes()
+    for n in all:
+        if n.get("text", "") == label: return n
+    for n in all:
         if label in n.get("text", "") or label in n.get("content-desc", ""):
             return n
     return None
@@ -68,10 +71,13 @@ def newest(count_before, step):
     alive(step)
 
 before = len(vibrations())
-touch(PLAY); time.sleep(3); shot("playing"); touch(PAUSE); time.sleep(1.5)
+touch(PLAY); time.sleep(3); shot("playing"); touch(PAUSE); time.sleep(1.5); shot("paused")
 a = text("秒   "); time.sleep(1); b = text("秒   ")
 print("INFO  一時停止した位置:", a)
-if text("再開") is None or a is None or a != b or a.startswith("0.0"): sys.exit(f"FAIL  pause: {a} {b}")
+if text("再開") is None or a is None or a != b or a.startswith("0.0"):
+    print("INFO ", [n.get("text") for n in nodes() if n.get("text")])
+    print("\n".join("INFO  " + l for l in adb("logcat", "-d").splitlines() if "MediaPlayer" in l or "rumblepiano" in l or "NuPlayer" in l)[-6000:])
+    sys.exit(f"FAIL  pause: {a} {b}")
 touch(PAUSE); time.sleep(1.5); touch(PAUSE); time.sleep(1.5)
 c = text("秒   "); print("INFO  再開後の位置:", c)
 if c is None or not 0.8 < float(c.split()[0]) - float(a.split()[0]) < 3: sys.exit("FAIL  resume")
@@ -81,7 +87,7 @@ adb("push", "MIDI-demo.mid", "/sdcard/Download/MIDI-demo.mid")
 touch(where("MIDIを開く")); time.sleep(5); shot("picker")
 if find("MIDI-demo") is None:
     touch(where("Show roots")); time.sleep(2); touch(where("Downloads")); time.sleep(3)
-touch(where("MIDI-demo")); time.sleep(3); shot("midi")
+touch(where("MIDI-demo.mid")); time.sleep(3); shot("midi")
 if find("振動させるパート（1 / 1）") is None: sys.exit("FAIL  MIDI not loaded")
 alive("MIDIファイルを開く")
 PLAY = where("▶")

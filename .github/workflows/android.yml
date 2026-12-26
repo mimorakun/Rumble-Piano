@@ -56,7 +56,7 @@ jobs:
         if: always()
         run: |
           python3 -m pip install -q --break-system-packages pillow
-          for n in start playing picker midi; do
+          for n in start playing paused picker midi; do
             python3 -c "import sys;from PIL import Image;i=Image.open(sys.argv[1]).convert('RGB');i.thumbnail((1100,1100));i.save(sys.argv[2],quality=70)" shots/$n.png /tmp/$n.jpg || continue
             base64 -w 200 /tmp/$n.jpg | sed "s/^/IMG_${n}_${{ matrix.api }} /"
           done
