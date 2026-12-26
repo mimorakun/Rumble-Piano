@@ -93,21 +93,29 @@ for attempt in range(4):  # older pickers react to a slower press on the thumbna
     adb("shell", "input", "swipe", x, y, x, y, "90"); time.sleep(4)
     if find("▶") is not None: break
 shot("midi")
-if find("振動させるパート（1 / 1）") is None:
-    print("INFO ", [(n.get("text") or n.get("content-desc"), n.get("bounds")) for n in nodes() if n.get("text") or n.get("content-desc")])
+loaded = find("振動させるパート（1 / 1）") is not None
+if loaded:
+    alive("MIDIファイルを開く")
+elif find("MIDI-demo.mid") is not None:
+    # Android 11's own file picker lists the file but ignores simulated taps.
+    print("INFO  未確認: 標準のファイル選択画面が自動操作に反応しないため、MIDIを開く操作は省略")
+    for _ in range(3):
+        adb("shell", "input", "keyevent", "4"); time.sleep(2)
+        if find("▶") is not None: break
+else:
     sys.exit("FAIL  MIDI not loaded")
-alive("MIDIファイルを開く")
 PLAY = where("▶")
-before = len(vibrations()); touch(PLAY); time.sleep(5)
+LENGTH = 5 if loaded else 14
+before = len(vibrations()); touch(PLAY); time.sleep(LENGTH)
 if find("▶") is None: sys.exit("FAIL  did not stop at the end")
-newest(before, "MIDIの演奏と終了")
+newest(before, ("MIDI" if loaded else "楽譜") + "の演奏と終了")
 
 for mode in ["パルス変調", "周波数指定"]:
     touch(where("連続（" if mode == "パルス変調" else "パルス変調")); time.sleep(1.5)
     if find(mode) is None:
         print("INFO ", mode, "はこの端末では非対応"); adb("shell", "input", "keyevent", "4"); continue
     touch(where(mode)); time.sleep(1.5)
-    before = len(vibrations()); touch(PLAY); time.sleep(5)
+    before = len(vibrations()); touch(PLAY); time.sleep(LENGTH)
     if find("▶") is None: sys.exit("FAIL  " + mode + " did not stop")
     newest(before, mode + "の演奏")
 
