@@ -32,7 +32,7 @@ enum SelfTests {
     static let all: [(String, () throws -> Void)] = [
         ("テキスト楽譜・調整値", score), ("モーター振り分け", routing), ("パルス境界", pulse), ("MIDI解析", midi),
         ("音声とMIDI振動の同期", sync), ("4モーター同時割り当て", mixer), ("1パート振動", single),
-        ("再生スレッド", playback), ("パルス送信スレッド", driver), ("低音波形", audio),
+        ("再生スレッド", playback), ("パルス送信スレッド", driver), ("低音波形", audio), ("USBパッドの通信", gip),
     ]
 
     static func run() -> Bool {
@@ -260,6 +260,61 @@ enum SelfTests {
         try need(d.startAudio(AudioSignal(frames: [Float](repeating: 0.5, count: 50), duration: 0.1), mode: 2, strength: 1000), "audio start")
         try need(until { motors.last == [0, 500, 0, 0] }, "waveform reaches the motor")
         try need(until { d.audioPosition == nil && motors.last == silentLevels }, "waveform ends")
+    }
+
+    private final class FakePad: GipTransport, @unchecked Sendable {
+        private let lock = NSLock(), incoming = DispatchSemaphore(value: 0)
+        private var inbox: [Data] = [], _out: [[UInt8]] = [], stopped = false
+        var delay = 0.0, broken = false
+        var out: [[UInt8]] { lock.lock(); defer { lock.unlock() }; return _out }
+        func send(_ b: [UInt8]) { lock.lock(); inbox.append(Data(b)); lock.unlock(); incoming.signal() }
+        func write(_ d: Data) throws {
+            if broken { throw AppError("unplugged") }
+            if delay > 0 { usleep(UInt32(delay * 1e6)) }
+            lock.lock(); _out.append([UInt8](d)); lock.unlock()
+        }
+        func read() throws -> Data {
+            incoming.wait()
+            lock.lock(); defer { lock.unlock() }
+            if stopped { throw AppError("aborted") }
+            return inbox.removeFirst()
+        }
+        func abort() { lock.lock(); stopped = true; lock.unlock(); incoming.signal() }
+    }
+
+    static func gip() throws {
+        try need(GipPacket.rumble([65535, 0, 1, 32768]) == [9, 0, 0, 9, 0, 15, 1, 50, 100, 0, 255, 0, 0], "motor order and scale")
+        let pad = FakePad(), s = GipSession(transport: pad)
+        try need(until { pad.out.count >= 4 }, "start packets")
+        try need(pad.out[..<4].map { $0[0] } == [5, 10, 6, 9] && pad.out[..<4].map { $0[2] } == [1, 2, 3, 4], "start order and sequence")
+        try need(s.set([65535, 0, 0, 0]) && until { pad.out.last?[8] == 100 }, "levels are sent")
+        let count = pad.out.count
+        _ = s.set([65535, 0, 0, 0]); usleep(20000)
+        try need(pad.out.count == count, "no repeats")
+        pad.send([7, 0x30, 42, 2, 1, 0x5B])
+        try need(until { pad.out.contains([1, 0x20, 42, 9, 0, 7, 0x20, 2, 0, 0, 0, 0, 0]) }, "acknowledgement")
+        pad.send([2, 0x20, 1, 28] + [UInt8](repeating: 0, count: 28))
+        try need(until { pad.out.filter { $0[0] == 5 }.count == 2 && pad.out.last?[0] == 9 && pad.out.last?[8] == 100 }, "restart resumes the levels")
+        pad.send([]); pad.send([1]); pad.send([255, 255, 255, 255, 255])
+        // A slow pad must get the newest level, not a backlog.
+        pad.delay = 0.01
+        let before = pad.out.count
+        for i in 1...200 { _ = s.set([i * 300, 0, 0, 0]); usleep(500) }
+        try need(until { pad.out.last?[8] == UInt8(60000 * 100 / 65535) }, "newest level wins")
+        try need(pad.out.count - before < 60, "backlog \(pad.out.count - before)")
+        pad.delay = 0
+        // The pad stops on its own, so a held note is renewed.
+        let held = pad.out.count
+        usleep(2_300_000)
+        try need(pad.out.count == held + 1 && pad.out.last?[8] == 91, "long notes are renewed")
+        s.close(); s.close()
+        try need(pad.out.last.map { Array($0[6...9]) } == [0, 0, 0, 0], "close stops the motors")
+        try need(!s.set([1, 1, 1, 1]) && !s.healthy, "closed")
+        let gone = FakePad(), t = GipSession(transport: gone)
+        gone.broken = true
+        _ = t.set([9999, 0, 0, 0])
+        try need(until { !t.healthy } && !t.set([1, 0, 0, 0]) && t.report.contains("unplugged"), "unplugging is reported")
+        t.close()
     }
 
     static func audio() throws {

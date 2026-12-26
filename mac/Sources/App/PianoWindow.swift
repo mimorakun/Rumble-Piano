@@ -30,7 +30,9 @@ final class PianoController: NSObject, NSWindowDelegate {
     private var playback: MidiPlayback?
     private var notes: [ScoreNote] = [], noteIndex = 0, noteStart = 0.0, scoreEpoch = 0.0, resting = false
     private var calibration = Calibration()
-    private var padList: [GCController] = []
+    private var padList: [PadChoice] = []
+    private var usbSeen: Set<UInt64> = [], usbShown: Set<UInt64> = []
+    private var usbTimer: Timer?
 
     // Controls
     private var devices, songs, parts, motor, octave, tuneNote: Popup!
@@ -70,6 +72,10 @@ final class PianoController: NSObject, NSWindowDelegate {
         let t = Timer(timeInterval: 0.01, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        let u = Timer(timeInterval: 1.5, target: self, selector: #selector(watchUSB), userInfo: nil, repeats: true)
+        RunLoop.main.add(u, forMode: .common)
+        usbTimer = u
+        watchUSB()
     }
 
     func show() {
@@ -204,6 +210,7 @@ final class PianoController: NSObject, NSWindowDelegate {
         pad.swapTriggers = swap.isOn
 
         stats = label("", 26, 594, 848, size: 11, color: .pianoDim)
+        button("接続の診断", 762, 554, 114) { [weak self] in self?.showDiagnosis() }
         label("使えるモーターはパッドとmacOSの対応状況で決まります。実際の音程・応答速度はパッドに依存します。", 26, 622, 848, size: 11, color: .pianoDim)
         label("パルス変調は指定周期でON/OFFする実験機能です。鍵盤は1秒で自動停止。別のアプリに切り替えるか Esc を押すとすぐ止まります。", 26, 642, 848, size: 11, color: .pianoDim)
         label("音はmacOS内蔵のGM音源から再生します。", 26, 662, 848, size: 11, color: .pianoDim)
@@ -214,11 +221,36 @@ final class PianoController: NSObject, NSWindowDelegate {
     @objc private func padsChanged() { DispatchQueue.main.async { [weak self] in self?.stop(); self?.scan() } }
 
     private func scan(force: Bool = false) {
-        let current = padList.indices.contains(devices.indexOfSelectedItem) ? padList[devices.indexOfSelectedItem] : nil
-        padList = GCController.controllers()
-        let names = padList.enumerated().map { "パッド \($0 + 1): \($1.vendorName ?? $1.productCategory)" }
-        devices.setItems(names.isEmpty ? ["パッドなし"] : names, selected: padList.firstIndex { $0 === current } ?? 0)
+        let current = padList.indices.contains(devices.indexOfSelectedItem) ? padList[devices.indexOfSelectedItem].id : nil
+        let usb = UsbPadPort.availablePads().filter { usbSeen.contains($0.registryID) }
+        usbShown = Set(usb.map { $0.registryID })
+        padList = GCController.controllers().map { .system($0) } + usb.map { .usb($0) }
+        let names = padList.enumerated().map { "パッド \($0 + 1): \($1.name)" }
+        devices.setItems(names.isEmpty ? ["パッドなし"] : names, selected: padList.firstIndex { $0.id == current } ?? 0)
         selectPad(force: force)
+    }
+
+    /// Lists a USB pad only once it has stayed free for a moment, so macOS's own driver goes first.
+    @objc private func watchUSB() {
+        if case .none = playing {} else { return }
+        let now = Set(UsbPadPort.availablePads().map { $0.registryID })
+        let ready = now.intersection(usbSeen)
+        usbSeen = now
+        if ready != usbShown { scan() }
+    }
+
+    func showDiagnosis() {
+        let text = pad.diagnosis()
+        let a = NSAlert()
+        a.messageText = "接続の診断"
+        a.informativeText = text
+        a.addButton(withTitle: "コピー")
+        a.addButton(withTitle: "閉じる")
+        a.beginSheetModal(for: window) { code in
+            guard code == .alertFirstButtonReturn else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
     }
 
     private func selectPad(force: Bool = false) {
@@ -599,7 +631,7 @@ final class PianoController: NSObject, NSWindowDelegate {
         a.beginSheetModal(for: window, completionHandler: nil)
     }
 
-    func shutdown() { stop(); timer?.invalidate(); pad.close() }
+    func shutdown() { stop(); timer?.invalidate(); usbTimer?.invalidate(); pad.close() }
 
     /// Draws the window to a PNG. Used by --smoke.
     func snapshot(to url: URL) throws {

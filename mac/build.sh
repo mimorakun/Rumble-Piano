@@ -20,8 +20,10 @@ trap 'rm -rf "$work"' EXIT
 bins=()
 for arch in "${archs[@]}"; do
   echo "ビルド中 ($arch)…"
+  xcrun clang -c -O2 -fobjc-arc -fmodules -Wall -target "$arch-apple-macos12.0" Sources/App/UsbPad.m -o "$work/UsbPad-$arch.o"
   xcrun swiftc -O -whole-module-optimization -swift-version 5 -module-name RumblePiano \
-    -target "$arch-apple-macos12.0" Sources/Core/*.swift Sources/App/*.swift -o "$work/$arch"
+    -target "$arch-apple-macos12.0" Sources/Core/*.swift Sources/App/*.swift \
+    -import-objc-header Sources/App/UsbPad.h "$work/UsbPad-$arch.o" -framework IOUSBHost -framework IOKit -o "$work/$arch"
   bins+=("$work/$arch")
 done
 

@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 if CommandLine.arguments.contains("--test") {
     MacTests.timing()
+    print("INFO  USBの一覧:\n" + UsbPadPort.report())
     let core = SelfTests.run(), mac = MacTests.run()
     exit(core && mac ? 0 : 1)
 }

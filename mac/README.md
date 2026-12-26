@@ -24,11 +24,19 @@ open "Rumble Piano.app"
 A S D F G H J K で鍵盤、Esc で停止。入力欄を編集中は、背景をクリックすると鍵盤に戻ります。
 別のアプリに切り替えると停止します。
 
+## 対応するコントローラー
+
+- macOS が標準で対応するもの（DualSense、DualShock 4、Microsoft 純正の Xbox パッドなど）
+- 他社製の Xbox One / Series 用有線パッド（USB）。macOS は対応していませんが、このアプリが USB で直接動かします。
+  ドライバーの追加は不要です。このアプリの起動中だけ使え、ほかのゲームで使えるようにはなりません。
+
+認識されないときは「接続の診断」を押し、表示された内容を確認してください。
+
 ## Windows 版との違い
 
 | | Windows 版 | Mac 版 |
 |---|---|---|
-| 振動 | Windows.Gaming.Input / XInput | GameController + Core Haptics |
+| 振動 | Windows.Gaming.Input / XInput | GameController + Core Haptics、他社製 Xbox パッドは USB 直結 |
 | 方式の選択 | WGI / XInput を手動で選択 | 自動。トリガー振動の有無も表示 |
 | MIDI 音源 | Windows の既定音源 | macOS 内蔵の GM 音源 |
 | 振動の遅延の初期値 | +130 ms | 0 ms（音源が異なるため。値は保存） |
