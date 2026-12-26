@@ -87,7 +87,10 @@ touch(where("MIDIを開く")); time.sleep(5); shot("picker")
 if find("MIDI-demo") is None:
     touch(where("Show roots")); time.sleep(2); touch(where("Downloads")); time.sleep(3)
 touch(where("MIDI-demo.mid")); time.sleep(3); shot("midi")
-if find("振動させるパート（1 / 1）") is None: sys.exit("FAIL  MIDI not loaded")
+if find("振動させるパート（1 / 1）") is None:
+    print("INFO ", [(n.get("text") or n.get("content-desc"), n.get("bounds")) for n in nodes() if n.get("text") or n.get("content-desc")])
+    print("\n".join("INFO  " + l for l in adb("logcat", "-d", "-t", "60").splitlines()))
+    sys.exit("FAIL  MIDI not loaded")
 alive("MIDIファイルを開く")
 PLAY = where("▶")
 before = len(vibrations()); touch(PLAY); time.sleep(5)
