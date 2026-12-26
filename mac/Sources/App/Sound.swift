@@ -101,6 +101,26 @@ enum MacTests {
         return true
     }
 
+    /// Reports how late 5 ms waits end on a worker thread like the ones used for playback.
+    static func timing() {
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            let wake = WakeEvent()
+            var late: [Double] = []
+            for _ in 0..<200 {
+                let target = monotonicNow() + 0.005
+                PulseTiming.wait(until: target, wake)
+                late.append((monotonicNow() - target) * 1000)
+            }
+            late.sort()
+            print(String(format: "INFO  5ms待機の遅れ: 中央値 %.3fms / 95%% %.3fms / 最大 %.3fms", late[100], late[190], late[199]))
+            done.signal()
+        }
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        done.wait()
+    }
+
     private static func writeTone(_ url: URL) throws {
         let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100.0, AVNumberOfChannelsKey: 1])
         guard let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 44100), let d = b.floatChannelData else { throw AppError("buffer") }

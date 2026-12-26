@@ -213,7 +213,7 @@ enum SelfTests {
         let p = SinglePartVibration(slices: song.build(MidiPart(track: -1)), mode: 6, strength: 1000, pulse: pulse, speed: 1, output: motors, driver: driver)
         let before = motors.sends
         try p.step(0.5)
-        try need(until { motors.sends >= before + 4 }, "pulsed note toggles")
+        try need(until { motors.sends >= before + 4 }, "pulsed note toggles: \(driver.diagnostics)")
         try need(until { driver.takeError().isEmpty && motors.last == silentLevels }, "pulse ends")
         p.silence()
     }
@@ -249,7 +249,7 @@ enum SelfTests {
         let motors = FakeMotors(), d = PulseDriver(output: motors)
         try need(!d.start([1, 0, 0, 0], hz: .nan, duty: 0.5, seconds: 1) && !d.start([1, 0, 0, 0], hz: 5, duty: 1, seconds: 1), "invalid pulse")
         try need(d.start([9, 0, 0, 0], hz: 50, duty: 0.5, seconds: 0.2), "start")
-        try need(until { motors.last == silentLevels && motors.sends >= 10 }, "gates and ends")
+        try need(until { motors.last == silentLevels && motors.sends >= 10 }, "gates and ends: \(d.diagnostics)")
         try need(d.start([9, 0, 0, 0], hz: 1, duty: 0.9, seconds: 5), "restart")
         d.stop(); usleep(20000)
         try need(motors.last == silentLevels, "stop")

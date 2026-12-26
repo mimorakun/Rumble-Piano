@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 if CommandLine.arguments.contains("--test") {
+    MacTests.timing()
     let core = SelfTests.run(), mac = MacTests.run()
     exit(core && mac ? 0 : 1)
 }
