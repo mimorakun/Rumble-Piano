@@ -4,6 +4,7 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.media.MediaTimestamp;
+import android.os.Build;
 import android.os.SystemClock;
 
 import java.io.File;
@@ -80,8 +81,8 @@ final class Player {
         double guess = anchorMs + (now - anchorNanos) / 1e6;
         if (sound != null && !soundEnded) {
             double heard;
-            MediaTimestamp t = sound.getTimestamp();
-            if (t != null && t.getMediaClockRate() > 0) {
+            MediaTimestamp t = Build.VERSION.SDK_INT >= 29 ? sound.getTimestamp() : null;
+            if (Build.VERSION.SDK_INT >= 29 && t != null && t.getMediaClockRate() > 0) {
                 heard = t.getAnchorMediaTimeUs() / 1000.0 + (System.nanoTime() - t.getAnchorSystemNanoTime()) / 1e6 * t.getMediaClockRate();
             } else {
                 heard = sound.getCurrentPosition();

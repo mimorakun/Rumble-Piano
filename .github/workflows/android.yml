@@ -52,7 +52,7 @@ jobs:
         if: always()
         run: |
           sudo apt-get install -y -qq imagemagick >/dev/null
-          for n in start playing; do
+          for n in start playing picker midi; do
             convert shots/$n.png -resize x1100 -quality 70 /tmp/$n.jpg || continue
             base64 -w 200 /tmp/$n.jpg | sed "s/^/IMG_${n}_${{ matrix.api }} /"
           done
