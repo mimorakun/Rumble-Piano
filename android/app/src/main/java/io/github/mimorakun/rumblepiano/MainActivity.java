@@ -90,6 +90,7 @@ public final class MainActivity extends Activity {
         add(column, Ui.text(this, "RUMBLE / PIANO", 26, 0xFFFFFFFF, true), 0);
         add(column, Ui.text(this, "スマホを、小さな楽器に。", 13, Ui.DIM, false), 0);
         status = Ui.text(this, "", 13, 0xFFFFFFFF, false);
+        status.setLines(2); // keeps the controls still when the message changes
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(column, status, 8);
 

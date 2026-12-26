@@ -46,32 +46,59 @@ adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity"); time.sleep(3)
 alive("起動"); shot("start")
 n = find("モーター:")
 print("INFO ", n.get("text") if n is not None else "motor status not found")
+def where(label):
+    n = find(label)
+    if n is None: sys.exit("FAIL  not found: " + label)
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+    return str((x1 + x2) // 2), str((y1 + y2) // 2)
+
+def touch(at): adb("shell", "input", "tap", *at)
+def text(label):
+    n = find(label)
+    return n.get("text") if n is not None else None
+
+# The screen never becomes idle while playing, so labels can only be read when paused or stopped.
+PLAY, PAUSE, STOP = where("▶"), where("一時停止"), where("■")
+
+def newest(count_before, step):
+    v = vibrations()
+    print("INFO  振動の記録:", len(v) - count_before)
+    if len(v) <= count_before: shot("playing"); sys.exit("FAIL  no vibration recorded: " + step)
+    print("INFO    ", v[-1][:420])
+    alive(step)
+
 before = len(vibrations())
-tap("演奏"); time.sleep(4); shot("playing"); alive("楽譜の演奏")
-n = find("秒   "); print("INFO  再生位置:", n.get("text") if n is not None else "表示なし")
-if n is None: sys.exit("FAIL  playback did not run")
-tap("一時停止"); time.sleep(1)
-if find("再開") is None: sys.exit("FAIL  pause")
-a = find("秒   ").get("text"); time.sleep(1); b = find("秒   ").get("text")
-if a != b: sys.exit(f"FAIL  position moved while paused: {a} {b}")
-tap("再開"); time.sleep(1.5); alive("一時停止と再開")
-if find("秒   ").get("text") == a: sys.exit("FAIL  resume")
-tap("停止"); time.sleep(1)
-v = vibrations()
-print("INFO  振動の記録:", len(v) - before)
-for l in v[-3:]: print("INFO    ", l[:600])
-if len(v) <= before: sys.exit("FAIL  no vibration recorded")
-alive("振動の送信")
+touch(PLAY); time.sleep(3); shot("playing"); touch(PAUSE); time.sleep(1.5)
+a = text("秒   "); time.sleep(1); b = text("秒   ")
+print("INFO  一時停止した位置:", a)
+if text("再開") is None or a is None or a != b or a.startswith("0.0"): sys.exit(f"FAIL  pause: {a} {b}")
+touch(PAUSE); time.sleep(1.5); touch(PAUSE); time.sleep(1.5)
+c = text("秒   "); print("INFO  再開後の位置:", c)
+if c is None or not 0.8 < float(c.split()[0]) - float(a.split()[0]) < 3: sys.exit("FAIL  resume")
+touch(STOP); time.sleep(1); newest(before, "演奏・一時停止・再開")
+
 adb("push", "MIDI-demo.mid", "/sdcard/Download/MIDI-demo.mid")
-tap("MIDIを開く"); time.sleep(4)
+touch(where("MIDIを開く")); time.sleep(5); shot("picker")
 if find("MIDI-demo") is None:
-    tap("Show roots"); time.sleep(2); tap("Downloads"); time.sleep(2)
-shot("picker"); tap("MIDI-demo"); time.sleep(3); shot("midi"); alive("MIDIファイルを開く")
+    touch(where("Show roots")); time.sleep(2); touch(where("Downloads")); time.sleep(3)
+touch(where("MIDI-demo")); time.sleep(3); shot("midi")
 if find("振動させるパート（1 / 1）") is None: sys.exit("FAIL  MIDI not loaded")
+alive("MIDIファイルを開く")
+PLAY = where("▶")
+before = len(vibrations()); touch(PLAY); time.sleep(5)
+if find("▶") is None: sys.exit("FAIL  did not stop at the end")
+newest(before, "MIDIの演奏と終了")
+
+for mode in ["パルス変調", "周波数指定"]:
+    touch(where("連続（" if mode == "パルス変調" else "パルス変調")); time.sleep(1.5)
+    if find(mode) is None:
+        print("INFO ", mode, "はこの端末では非対応"); adb("shell", "input", "keyevent", "4"); continue
+    touch(where(mode)); time.sleep(1.5)
+    before = len(vibrations()); touch(PLAY); time.sleep(5)
+    if find("▶") is None: sys.exit("FAIL  " + mode + " did not stop")
+    newest(before, mode + "の演奏")
+
+x1, y1, x2, y2 = map(int, re.findall(r"\d+", find("鍵盤").get("bounds")))
 before = len(vibrations())
-tap("演奏"); time.sleep(4); alive("MIDIの演奏")
-if len(vibrations()) <= before: sys.exit("FAIL  MIDI vibration")
-if find("▶") is None: sys.exit("FAIL  did not finish")
-print("PASS  曲の終わりで停止")
-errors = [l for l in adb("logcat", "-d").splitlines() if "MediaPlayer" in l and " E " in l]
-for l in errors[-5:]: print("INFO  音声:", l)
+adb("shell", "input", "swipe", str(x1 + 40), str(y2 - 40), str(x2 - 40), str(y2 - 40), "1500"); time.sleep(1)
+newest(before, "鍵盤をなぞる")
