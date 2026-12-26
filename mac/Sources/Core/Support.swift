@@ -54,3 +54,27 @@ enum MotorLevels {
          [3, 5, 6].contains(mode) ? rt : 0]
     }
 }
+
+/// Starts a worker whose short waits must end on time. Ordinary threads have their timers
+/// coalesced by macOS, which can delay a 5 ms wait by more than 10 ms.
+func startTimingThread(_ name: String, _ body: @escaping () -> Void) {
+    let thread = Thread {
+        #if canImport(Darwin)
+        var base = mach_timebase_info_data_t()
+        mach_timebase_info(&base)
+        func ticks(_ ms: Double) -> UInt32 { UInt32(ms * 1e6 * Double(base.denom) / Double(base.numer)) }
+        var policy = thread_time_constraint_policy_data_t(period: 0, computation: ticks(1), constraint: ticks(3), preemptible: 1)
+        let count = mach_msg_type_number_t(MemoryLayout<thread_time_constraint_policy_data_t>.size / MemoryLayout<integer_t>.size)
+        // On failure the thread simply keeps its normal priority.
+        _ = withUnsafeMutablePointer(to: &policy) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_policy_set(pthread_mach_thread_np(pthread_self()), thread_policy_flavor_t(THREAD_TIME_CONSTRAINT_POLICY), $0, count)
+            }
+        }
+        #endif
+        body()
+    }
+    thread.name = name
+    thread.qualityOfService = .userInteractive
+    thread.start()
+}

@@ -104,7 +104,7 @@ enum MacTests {
     /// Reports how late 5 ms waits end on a worker thread like the ones used for playback.
     static func timing() {
         let done = DispatchSemaphore(value: 0)
-        let thread = Thread {
+        startTimingThread("Timing test") {
             let wake = WakeEvent()
             var late: [Double] = []
             for _ in 0..<200 {
@@ -116,8 +116,6 @@ enum MacTests {
             print(String(format: "INFO  5ms待機の遅れ: 中央値 %.3fms / 95%% %.3fms / 最大 %.3fms", late[100], late[190], late[199]))
             done.signal()
         }
-        thread.qualityOfService = .userInteractive
-        thread.start()
         done.wait()
     }
 

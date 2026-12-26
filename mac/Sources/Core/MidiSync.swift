@@ -85,10 +85,7 @@ final class MidiPlayback: @unchecked Sendable {
             threadStarted = true
             startedAt = monotonicNow()
         }
-        let thread = Thread { [self] in loop(); finished.signal() }
-        thread.name = "MIDI sound and vibration"
-        thread.qualityOfService = .userInteractive
-        thread.start()
+        startTimingThread("MIDI sound and vibration") { [self] in loop(); finished.signal() }
     }
 
     func togglePause() throws {

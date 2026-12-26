@@ -56,10 +56,7 @@ final class PulseDriver: @unchecked Sendable {
     private func ensureWorker() {
         if running { return }
         running = true
-        let thread = Thread { [self] in loop() }
-        thread.name = "Rumble signal"
-        thread.qualityOfService = .userInteractive
-        thread.start()
+        startTimingThread("Rumble signal") { [self] in loop() }
     }
 
     /// Returns the last failure once, then clears it.
