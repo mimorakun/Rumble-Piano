@@ -1,5 +1,7 @@
 # Rumble Piano 4.3
 
+このページは Windows 版の説明です。Mac 版は [mac/README.md](mac/README.md) を参照してください。
+
 MIDIを再生しながら、パートごとにゲームコントローラーの振動モーターを割り当てられる Windows アプリです。対応機種と Windows.Gaming.Input を使うと、本体の左右に加えて、左右トリガーにも割り当てられます。
 
 ## ビルド

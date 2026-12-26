@@ -98,6 +98,12 @@ enum MacTests {
             try need(peak > 0.001, "silent output")
             print("PASS  内蔵GM音源の発音（ピーク \(peak)）")
         } catch { print("FAIL  内蔵GM音源の発音: \(error.localizedDescription)"); return false }
+        // Informational: a Mac without an output device can still use vibration only.
+        do {
+            let synth = try SystemSynth()
+            try synth.reset(); synth.close()
+            print("INFO  音声出力の開始: OK")
+        } catch { print("INFO  音声出力の開始: \(error.localizedDescription)") }
         return true
     }
 

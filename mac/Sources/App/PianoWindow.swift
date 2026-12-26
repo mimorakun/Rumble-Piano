@@ -60,7 +60,6 @@ final class PianoController: NSObject, NSWindowDelegate {
         loadTune()
         chooseSong(0)
         songs.selectItem(at: 0)
-        window.initialFirstResponder = nil
         window.center()
 
         let center = NotificationCenter.default
@@ -71,6 +70,12 @@ final class PianoController: NSObject, NSWindowDelegate {
         let t = Timer(timeInterval: 0.01, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    func show() {
+        window.makeKeyAndOrderFront(nil)
+        // AppKit focuses the first text field; release it so the letter keys play notes.
+        window.makeFirstResponder(nil)
     }
 
     // MARK: Layout
@@ -598,6 +603,16 @@ final class PianoController: NSObject, NSWindowDelegate {
 
     /// Draws the window to a PNG. Used by --smoke.
     func snapshot(to url: URL) throws {
+        try need(!(window.firstResponder is NSText), "起動時に入力欄が選択されています")
+        for f in tune { f.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification)) }
+        try need(tune.map { $0.value } == calibration.rows[tuneIndex], "数値欄の読み取り")
+        try Self.draw(root, to: url)
+        if let midi = midi, let view = RoutingSheet(song: midi, assignments: routes, enabled: true, triggers: true).window?.contentView {
+            try Self.draw(view, to: url.deletingPathExtension().appendingPathExtension("routing.png"))
+        }
+    }
+
+    private static func draw(_ root: NSView, to url: URL) throws {
         root.layoutSubtreeIfNeeded()
         guard let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { throw AppError("snapshot") }
         root.cacheDisplay(in: root.bounds, to: rep)

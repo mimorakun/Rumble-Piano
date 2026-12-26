@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMenu()
         let piano = PianoController()
         self.piano = piano
-        piano.window.makeKeyAndOrderFront(nil)
+        piano.show()
         NSApp.activate(ignoringOtherApps: true)
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--smoke") { smoke(piano, Array(args[(i + 1)...])) }

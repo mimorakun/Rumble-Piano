@@ -11,6 +11,8 @@ extension NSColor {
 /// Top-left origin, to lay out like the Windows version.
 final class CanvasView: NSView {
     override var isFlipped: Bool { true }
+    /// Clicking the background leaves a text field so the letter keys play again.
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(nil) }
     override func draw(_ dirtyRect: NSRect) { NSColor.pianoBack.setFill(); dirtyRect.fill() }
 }
 
@@ -71,7 +73,7 @@ final class NumberField: NSView, NSTextFieldDelegate {
         super.init(frame: .zero)
         field.alignment = .right
         field.delegate = self
-        field.integerValue = value
+        field.stringValue = String(value)
         stepper.minValue = Double(range.lowerBound); stepper.maxValue = Double(range.upperBound)
         stepper.increment = Double(step); stepper.valueWraps = false
         stepper.integerValue = value
@@ -90,14 +92,14 @@ final class NumberField: NSView, NSTextFieldDelegate {
     /// Sets the value without calling onChange.
     func show(_ v: Int) {
         value = min(range.upperBound, max(range.lowerBound, v))
-        field.integerValue = value; stepper.integerValue = value
+        field.stringValue = String(value); stepper.integerValue = value
     }
     private func change(_ v: Int) { let old = value; show(v); if value != old { onChange(value) } }
     @objc private func stepped() { change(stepper.integerValue) }
     func controlTextDidEndEditing(_ obj: Notification) {
         // Accept full-width digits from a Japanese input method; restore the old value for other text.
         let text = field.stringValue.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? field.stringValue
-        change(Int(text.trimmingCharacters(in: .whitespaces)) ?? value)
+        change(Int(text.filter { !$0.isWhitespace && $0 != "," }) ?? value)
     }
 }
 
