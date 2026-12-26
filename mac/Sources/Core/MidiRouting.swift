@@ -25,12 +25,13 @@ final class MotorMixer: MidiVibration {
     private let lanes: [[MidiSlice]]
     private var indices = [-1, -1, -1, -1]
     private var previous: Levels?
-    private let strength: Int, pulse: PulseSettings, speed: Double, output: MotorOutput
+    private let strength: Int, pulse: PulseSettings, speed: Double, output: MotorOutput, voice: TunedVoice?
     private(set) var nextTime = Double.infinity
     private(set) var pitch = -1
 
-    init(song: MidiSong, assignments: [MotorAssignment], strength: Int, pulse: PulseSettings, speed: Double, output: MotorOutput) {
-        self.strength = strength; self.pulse = pulse; self.speed = speed; self.output = output
+    init(song: MidiSong, assignments: [MotorAssignment], strength: Int, pulse: PulseSettings, speed: Double, output: MotorOutput,
+         voice: TunedVoice? = nil) {
+        self.strength = strength; self.pulse = pulse; self.speed = speed; self.output = output; self.voice = voice
         lanes = (0..<4).map { motor in
             let keys = Set(assignments.filter { $0.motor == motor }.map { $0.part.key })
             return MidiSong.slices(song.tones.filter { keys.contains($0.track * 16 + $0.channel) }, duration: song.duration)
@@ -53,6 +54,10 @@ final class MotorMixer: MidiVibration {
             if slice.pitch < 0 { continue }
             pitch = max(pitch, slice.pitch)
             var value = strength * slice.velocity / 127
+            if let tuned = voice?.level(motor: m, pitch: slice.pitch) {
+                levels[m] = strength > 0 ? hum(tuned, list, indices[m], t) : 0
+                continue
+            }
             if pulse.enabled {
                 let hz = MidiSong.frequency(slice.pitch, pulse.divisor)
                 let edge = PulseTiming.edge((t - slice.start) / speed, hz, pulse.duty)
@@ -65,6 +70,23 @@ final class MotorMixer: MidiVibration {
             guard output.send(levels) else { throw AppError("モーターへの送信に失敗しました。接続を確認してください。") }
             previous = levels
         }
+    }
+
+    /// Level for a tuned motor: full power to get it spinning, then the level of the note.
+    private func hum(_ level: Int, _ list: [MidiSlice], _ i: Int, _ t: Double) -> Int {
+        let slice = list[i], before = i > 0 ? list[i - 1] : nil
+        let rest = before.map { $0.pitch < 0 ? ($0.end - $0.start) / speed : 0 } ?? .infinity
+        if rest >= 0.1 {
+            let spinning = slice.start + TunedVoice.kick * speed
+            if t < spinning { nextTime = min(nextTime, spinning); return 65535 }
+        }
+        // Let the motor drop briefly between repeated notes, or they would merge into one.
+        if i + 1 < list.count, list[i + 1].onset, list[i + 1].pitch == slice.pitch {
+            let release = slice.end - min(TunedVoice.releaseGap * speed, (slice.end - slice.start) * 0.3)
+            if t >= release { return 0 }
+            nextTime = min(nextTime, release)
+        }
+        return level
     }
 
     func silence() { output.silence(); previous = nil; pitch = -1 }

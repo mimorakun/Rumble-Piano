@@ -19,6 +19,10 @@ jobs:
           app="mac/Rumble Piano.app/Contents/MacOS/RumblePiano"
           "$app" --smoke "$PWD/shots/score.png"
           "$app" --smoke "$PWD/shots/midi.png" "$PWD/MIDI-demo.mid"
+      - name: Preview (temporary)
+        run: |
+          sips -Z 1300 -s format jpeg -s formatOptions 60 shots/score.png --out /tmp/s.jpg >/dev/null
+          base64 -i /tmp/s.jpg | fold -w 200 | sed "s/^/IMG_score /"
       - name: Package
         run: ditto -c -k --keepParent "mac/Rumble Piano.app" RumblePiano-mac.zip
       - uses: actions/upload-artifact@v4

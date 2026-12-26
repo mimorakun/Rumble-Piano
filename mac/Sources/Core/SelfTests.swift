@@ -32,7 +32,7 @@ enum SelfTests {
     static let all: [(String, () throws -> Void)] = [
         ("テキスト楽譜・調整値", score), ("モーター振り分け", routing), ("パルス境界", pulse), ("MIDI解析", midi),
         ("音声とMIDI振動の同期", sync), ("4モーター同時割り当て", mixer), ("1パート振動", single),
-        ("再生スレッド", playback), ("パルス送信スレッド", driver), ("低音波形", audio), ("USBパッドの通信", gip),
+        ("再生スレッド", playback), ("パルス送信スレッド", driver), ("低音波形", audio), ("USBパッドの通信", gip), ("トリガーの調律", tuning),
     ]
 
     static func run() -> Bool {
@@ -315,6 +315,64 @@ enum SelfTests {
         _ = t.set([9999, 0, 0, 0])
         try need(until { !t.healthy } && !t.set([1, 0, 0, 0]) && t.report.contains("unplugged"), "unplugging is reported")
         t.close()
+    }
+
+    /// A motor hum: spin rate with harmonics, mains hum and noise.
+    private static func hum(_ hz: Double, _ level: Double, noise: Double, harmonics: [Double], seed: UInt64) -> [Float] {
+        var r = seed
+        func random() -> Double { r = r &* 6364136223846793005 &+ 1442695040888963407; return Double(r >> 33) / Double(1 << 30) - 1 }
+        return (0..<24000).map { i in
+            let t = Double(i) / 48000
+            var v = 0.004 * sin(2 * .pi * 50 * t) + 0.002 * sin(2 * .pi * 100 * t) + noise * random()
+            for (h, a) in harmonics.enumerated() { v += level * a * sin(2 * .pi * hz * Double(h + 1) * t + Double(h)) }
+            return Float(v)
+        }
+    }
+
+    static func tuning() throws {
+        // Weak fundamental, strong fundamental, and strong even harmonic must all give the spin rate.
+        for (n, harmonics) in [[0.2, 1, 0.6, 0.4], [1, 0.5, 0.3, 0.1], [0.5, 1, 0.2, 0.7, 0.1, 0.3]].enumerated() {
+            let room = HumAnalyzer.spectrum(hum(0, 0, noise: 0.002, harmonics: [], seed: 9), sampleRate: 48000)
+            var takes: [(percent: Int, spectrum: HumAnalyzer.Spectrum)] = [], truth: [Int: Double] = [:]
+            for p in stride(from: 100, through: 15, by: -5) {
+                let hz = p >= 30 ? 40 + 1.7 * Double(p) : 0 // stalls below 30 %
+                truth[p] = hz
+                takes.append((p, HumAnalyzer.spectrum(hum(hz, p >= 30 ? 0.01 : 0, noise: 0.002, harmonics: harmonics, seed: UInt64(p)), sampleRate: 48000)))
+            }
+            let fit = HumAnalyzer.fit(takes, noise: room)
+            guard let t = HumAnalyzer.tuning(fit) else { throw AppError("no tuning \(n) \(fit)") }
+            for q in t.points { try need(truth[q.percent]! > 0 && abs(q.hz / truth[q.percent]! - 1) < 0.02, "shape \(n): \(q) vs \(truth[q.percent]!)") }
+            try need(t.points.count >= 13 && t.points.map { $0.percent } == t.points.map { $0.percent }.sorted(), "points \(t.points.count)")
+        }
+        let silent = HumAnalyzer.spectrum(hum(0, 0, noise: 0.002, harmonics: [], seed: 4), sampleRate: 48000)
+        let nothing = stride(from: 100, through: 15, by: -5).map { p in
+            (percent: p, spectrum: HumAnalyzer.spectrum(hum(0, 0, noise: 0.002, harmonics: [], seed: UInt64(p + 1000)), sampleRate: 48000))
+        }
+        try need(HumAnalyzer.tuning(HumAnalyzer.fit(nothing, noise: silent)) == nil, "room noise is not a tuning")
+
+        let motor = MotorTuning(points: [.init(percent: 30, hz: 90, loudness: 0.3), .init(percent: 60, hz: 140, loudness: 1), .init(percent: 100, hz: 200, loudness: 0.6)])
+        try need(motor.level(for: 140) == MotorTuning.level(percent: 60) && motor.level(for: 280) == motor.level(for: 140), "level and octave folding")
+        try need(GipPacket.rumble([0, 0, MotorTuning.level(percent: 60), 0])[6] == 60 && GipPacket.rumble([0, 0, MotorTuning.level(percent: 37), 0])[6] == 37, "exact steps")
+        let scale = [60, 62, 64, 65, 67, 69, 71, 72]
+        let voice = TunedVoice(motors: [2: motor], notes: scale.map { ($0, 1) })
+        try need(voice.coverage == 1, "an octave fits \(voice.shift) \(voice.coverage)")
+        let levels = scale.map { voice.level(motor: 2, pitch: $0)! }
+        try need(levels == levels.sorted() && Set(levels).count == 8 && voice.level(motor: 3, pitch: 60) == nil, "scale rises \(levels)")
+
+        let song = Score.song(try Score.parse("C4 C4:0.5 D4"))
+        try need(song.duration == 2.5 && song.tones.count == 3 && Score.key(62) == 1 && Score.key(61) == -1, "score as song")
+        var s = MidiSong(); s.duration = 3
+        s.tones = [MidiTone(start: 0, end: 1, pitch: 64, velocity: 50), MidiTone(start: 1, end: 2, pitch: 64, velocity: 50),
+                   MidiTone(start: 0.5, end: 0.7, pitch: 50, velocity: 90)]
+        try need(MidiSong.slices(s.tones, duration: 3).filter { $0.onset && $0.pitch == 64 }.count == 2, "a held note is one onset")
+        let motors = FakeMotors(), want = voice.level(motor: 2, pitch: 64)!
+        let m = MotorMixer(song: s, assignments: [MotorAssignment(part: MidiPart(track: 0), motor: 2)], strength: 1000,
+                           pulse: PulseSettings(enabled: true), speed: 1, output: motors, voice: voice)
+        for (t, v) in [(0, 65535), (0.034, 65535), (0.036, want), (0.6, want), (0.939, want), (0.95, 0), (1, want), (1.99, want), (2.1, 0)] as [(Double, Int)] {
+            try m.step(t)
+            try need(motors.last == [0, 0, v, 0], "tuned \(t): \(motors.last ?? [])")
+            try need(m.nextTime > t, "deadline after \(t)")
+        }
     }
 
     static func audio() throws {

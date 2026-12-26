@@ -13,7 +13,7 @@ final class PianoNSWindow: NSWindow {
 
 @MainActor
 final class PianoController: NSObject, NSWindowDelegate {
-    private enum Playing { case none, manual(until: Double), score, midi, audio }
+    private enum Playing { case none, manual(until: Double), score, midi, audio, tuning }
 
     let window: PianoNSWindow
     private let pad = Pad.shared
@@ -30,6 +30,10 @@ final class PianoController: NSObject, NSWindowDelegate {
     private var playback: MidiPlayback?
     private var notes: [ScoreNote] = [], noteIndex = 0, noteStart = 0.0, scoreEpoch = 0.0, resting = false
     private var calibration = Calibration()
+    /// The song being played by `playback`; also used for text scores on tuned triggers.
+    private var playingSong: MidiSong?
+    private var tunings: [Int: MotorTuning] = [:], tuneTask: Task<Void, Never>?, tuneLog = ""
+    private var voiceNote = ""
     private var padList: [PadChoice] = []
     private var usbSeen: Set<UInt64> = [], usbShown: Set<UInt64> = []
     private var usbTimer: Timer?
@@ -38,13 +42,13 @@ final class PianoController: NSObject, NSWindowDelegate {
     private var devices, songs, parts, motor, octave, tuneNote: Popup!
     private var tempo, offset, duty: NumberField!
     private var tune: [NumberField] = []
-    private var pulse, sound, swap: CheckBox!
-    private var playButton, pauseButton, midiButton, audioButton, routeButton: ActionButton!
+    private var pulse, sound, swap, hum: CheckBox!
+    private var playButton, pauseButton, midiButton, audioButton, routeButton, tuneButton: ActionButton!
     private let power = NSSlider(value: 65, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let editor = NSTextView()
     private let progress = NSProgressIndicator()
     private var keys: [PianoKey] = []
-    private var status, now, stats, tempoUnit, info, powerText: NSTextField!
+    private var status, now, stats, tempoUnit, info, powerText, tuneInfo: NSTextField!
 
     override init() {
         window = PianoNSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
@@ -205,15 +209,24 @@ final class PianoController: NSObject, NSWindowDelegate {
         button("初期値に戻す", 150, 554, 130) { [weak self] in self?.calibration = Calibration(); self?.loadTune() }
         button("5Hzで確認（2秒）", 280, 554, 150) { [weak self] in self?.pulseCheck() }
         swap = add(CheckBox("左右トリガーを入れ替える", on: settings.bool(forKey: "swapTriggers")) { [weak self] in
-            self?.stop(); self?.pad.swapTriggers = $0; UserDefaults.standard.set($0, forKey: "swapTriggers")
+            guard let self = self else { return }
+            self.stop(); self.pad.swapTriggers = $0; UserDefaults.standard.set($0, forKey: "swapTriggers")
+            // A tuning belongs to the physical motor.
+            self.tunings = Dictionary(uniqueKeysWithValues: self.tunings.map { (5 - $0.key, $0.value) })
+            self.saveTunings(); self.showTunings()
         }, 450, 559, 220, 22)
         pad.swapTriggers = swap.isOn
 
-        stats = label("", 26, 594, 848, size: 11, color: .pianoDim)
+        if let data = settings.data(forKey: "triggerTuning"), let t = try? JSONDecoder().decode([Int: MotorTuning].self, from: data) { tunings = t }
+        hum = add(CheckBox("トリガーを音程で鳴らす", on: settings.bool(forKey: "hum")) { [weak self] in self?.setHum($0) }, 26, 597, 180, 22)
+        tuneButton = button("トリガーを調律…", 206, 592, 150) { [weak self] in self?.askTune() }
+        tuneInfo = label("", 366, 599, 510, size: 11, color: .pianoDim)
+        showTunings()
+
+        stats = label("", 26, 628, 848, size: 11, color: .pianoDim)
         button("接続の診断", 762, 554, 114) { [weak self] in self?.showDiagnosis() }
-        label("使えるモーターはパッドとmacOSの対応状況で決まります。実際の音程・応答速度はパッドに依存します。", 26, 622, 848, size: 11, color: .pianoDim)
-        label("パルス変調は指定周期でON/OFFする実験機能です。鍵盤は1秒で自動停止。別のアプリに切り替えるか Esc を押すとすぐ止まります。", 26, 642, 848, size: 11, color: .pianoDim)
-        label("音はmacOS内蔵のGM音源から再生します。", 26, 662, 848, size: 11, color: .pianoDim)
+        label("使えるモーターはパッドとmacOSの対応状況で決まります。実際の音程・応答速度はパッドに依存します。", 26, 646, 848, size: 11, color: .pianoDim)
+        label("パルス変調は指定周期でON/OFFする実験機能です。鍵盤は1秒で自動停止。別のアプリに切り替えるか Esc を押すとすぐ止まります。", 26, 662, 848, size: 11, color: .pianoDim)
     }
 
     // MARK: Controllers
@@ -240,7 +253,7 @@ final class PianoController: NSObject, NSWindowDelegate {
     }
 
     func showDiagnosis() {
-        let text = pad.diagnosis()
+        let text = pad.diagnosis() + (tuneLog.isEmpty ? "" : "調律の結果:\n" + tuneLog)
         let a = NSAlert()
         a.messageText = "接続の診断"
         a.informativeText = text
@@ -468,7 +481,12 @@ final class PianoController: NSObject, NSWindowDelegate {
         let speed = Double(tempo.value) / 100
         let vibration: MidiVibration
         if useRoutes {
-            vibration = MotorMixer(song: song, assignments: routes, strength: strength, pulse: pulseSettings, speed: speed, output: pad)
+            vibration = MotorMixer(song: song, assignments: routes, strength: strength, pulse: pulseSettings, speed: speed, output: pad,
+                                   voice: voice(song, routes))
+        } else if humming(mode) {
+            let i = max(0, parts.indexOfSelectedItem)
+            let chosen = i > 0 ? [song.parts[i]] : song.parts.dropFirst().filter { $0.channel != 9 }
+            vibration = tunedMixer(song, chosen, mode, speed)
         } else {
             let slices = song.build(song.parts[max(0, parts.indexOfSelectedItem)])
             guard slices.contains(where: { $0.pitch >= 0 }) else { status.stringValue = "このパートに演奏する音がありません"; return }
@@ -477,12 +495,12 @@ final class PianoController: NSObject, NSWindowDelegate {
         do {
             let p = MidiPlayback(song: song, output: sound.isOn ? try SystemSynth() : nil, vibration: vibration,
                                  speed: speed, offset: Double(offset.value) / 1000)
-            playback = p
+            playback = p; playingSong = song
             begin(.midi)
             p.start()
             playButton.title = "MIDI演奏中…"
             pauseButton.isEnabled = true
-            status.stringValue = sound.isOn ? "MIDI音声＋振動を同期再生" : "MIDI振動のみ"
+            status.stringValue = (sound.isOn ? "MIDI音声＋振動を同期再生" : "MIDI振動のみ") + voiceNote
         } catch { stop(); alert("MIDIを再生できません", error) }
     }
 
@@ -490,6 +508,16 @@ final class PianoController: NSObject, NSWindowDelegate {
         do { notes = try Score.parse(editor.string) } catch { alert("楽譜を確認してください", error); return }
         let mode = motor.indexOfSelectedItem
         guard ready(triggers: MotorLevels.usesTriggers(mode) && mode != 6) else { return }
+        if humming(mode) {
+            let song = Score.song(notes), speed = Double(tempo.value) / 60
+            voiceNote = ""
+            startTuned(song, speed: speed)
+            begin(.midi)
+            pauseButton.isEnabled = true
+            playButton.title = "演奏中…"
+            status.stringValue = "トリガーの音程で演奏中" + voiceNote
+            return
+        }
         begin(.score)
         playButton.title = "演奏中…"
         noteIndex = 0; noteStart = 0; resting = false
@@ -497,12 +525,119 @@ final class PianoController: NSObject, NSWindowDelegate {
         if output(notes[0].pitch, seconds: notes[0].beats * 60 / Double(tempo.value)) { highlight(notes[0].pitch) }
     }
 
+    // MARK: Tuned triggers
+
+    /// True when the triggers should hum the notes in the motor mode chosen in the main window.
+    private func humming(_ mode: Int) -> Bool { hum.isOn && !tunings.isEmpty && MotorLevels.usesTriggers(mode) }
+
+    private func voice(_ song: MidiSong, _ assigned: [MotorAssignment]) -> TunedVoice? {
+        voiceNote = ""
+        guard hum.isOn else { return nil }
+        let used = tunings.filter { t in assigned.contains { $0.motor == t.key } }
+        guard !used.isEmpty else { return nil }
+        let keys = Set(assigned.filter { used[$0.motor] != nil }.map { $0.part.key })
+        let notes = song.tones.filter { keys.contains($0.track * 16 + $0.channel) }.map { (pitch: $0.pitch, seconds: $0.end - $0.start) }
+        let v = TunedVoice(motors: used, notes: notes)
+        if v.coverage < 0.95 { voiceNote = " · 音域外 \(Int(((1 - v.coverage) * 100).rounded()))%" }
+        return v
+    }
+
+    private func tunedMixer(_ song: MidiSong, _ chosen: [MidiPart], _ mode: Int, _ speed: Double) -> MotorMixer {
+        let on = MotorLevels.route(mode, 1, 1, 1, 1)
+        let assigned = chosen.flatMap { part in (0..<4).filter { on[$0] > 0 }.map { MotorAssignment(part: part, motor: $0) } }
+        return MotorMixer(song: song, assignments: assigned, strength: strength, pulse: pulseSettings, speed: speed, output: pad, voice: voice(song, assigned))
+    }
+
+    /// Plays keyboard notes and text scores, which always use the scale's own transposition.
+    private func startTuned(_ song: MidiSong, speed: Double) {
+        let mode = motor.indexOfSelectedItem, on = MotorLevels.route(mode, 1, 1, 1, 1)
+        let scale = [60, 62, 64, 65, 67, 69, 71, 72].map { (pitch: $0, seconds: 1.0) }
+        let used = tunings.filter { on[$0.key] > 0 }, part = MidiPart(track: 0)
+        let v = used.isEmpty ? nil : TunedVoice(motors: used, notes: scale)
+        if let v = v, v.coverage < 0.95 { voiceNote = " · 音域外 \(Int(((1 - v.coverage) * 100).rounded()))%" }
+        let mixer = MotorMixer(song: song, assignments: (0..<4).filter { on[$0] > 0 }.map { MotorAssignment(part: part, motor: $0) },
+                               strength: strength, pulse: pulseSettings, speed: speed, output: pad, voice: v)
+        let p = MidiPlayback(song: song, output: nil, vibration: mixer, speed: speed, offset: 0)
+        playback = p; playingSong = song
+        p.start()
+    }
+
+    private func setHum(_ on: Bool) {
+        stop()
+        UserDefaults.standard.set(on, forKey: "hum")
+        if on && !MotorLevels.usesTriggers(motor.indexOfSelectedItem) { motor.selectItem(at: 3) }
+        if on && tunings.isEmpty { askTune() }
+    }
+
+    private func saveTunings() {
+        if let data = try? JSONEncoder().encode(tunings) { UserDefaults.standard.set(data, forKey: "triggerTuning") }
+    }
+
+    private func showTunings() {
+        guard tuneInfo != nil else { return }
+        tuneInfo.stringValue = tunings.isEmpty ? "未調律。マイクで回転音を測り、強さを音程に合わせます（約35秒）"
+            : tunings.sorted { $0.key < $1.key }.map { key, t in
+                String(format: "%@ %.0f〜%.0f Hz（%.0f Hzで最も響く）", key == 2 ? "左" : "右", t.minHz, t.maxHz, t.loudest?.hz ?? 0)
+            }.joined(separator: " / ")
+    }
+
+    private func askTune() {
+        commit(); stop(); selectPad()
+        guard pad.hasTriggers else { status.stringValue = "トリガーが振動するパッドをつないでください"; return }
+        let a = NSAlert()
+        a.messageText = "トリガーを調律します"
+        a.informativeText = "トリガーを強さを変えながら順に回し、その音をMacのマイクで測ります。約35秒かかります。\n\n・静かな場所で、スピーカーの音を止める\n・パッドをMacのすぐ横の机に置き、測定中は触らない\n\n録音は音の高さを調べるためだけに使い、保存も送信もしません。"
+        a.addButton(withTitle: "調律を始める"); a.addButton(withTitle: "取消")
+        a.beginSheetModal(for: window) { [weak self] code in
+            if code == .alertFirstButtonReturn { DispatchQueue.main.async { self?.tune() } }
+        }
+    }
+
+    private func tune() {
+        stop()
+        tuneTask = Task { [weak self] in
+            do {
+                // Asked first, because the permission dialog deactivates the app and that stops playback.
+                try await TriggerTuner.allowMicrophone()
+                guard let self = self, !Task.isCancelled else { return }
+                self.begin(.tuning)
+                self.tuneButton.isEnabled = false; self.playButton.isEnabled = false
+                let result = try await TriggerTuner.run(drive: { motor, level in
+                    Pad.shared.send([0, 0, motor == 2 ? level : 0, motor == 3 ? level : 0])
+                }, progress: { [weak self] value, text in
+                    DispatchQueue.main.async {
+                        guard let self = self, case .tuning = self.playing else { return }
+                        self.progress.doubleValue = value * 100; self.status.stringValue = text
+                    }
+                })
+                self.tuneLog = result.log
+                self.tuneTask = nil
+                self.stop()
+                if result.motors.isEmpty {
+                    self.status.stringValue = "調律できませんでした"
+                    self.alert("音程を読み取れませんでした", AppError("パッドをMacのマイクにもっと近づけて、静かな場所で試してください。「接続の診断」に測定値が出ます。"))
+                    return
+                }
+                self.tunings = result.motors
+                self.saveTunings(); self.showTunings()
+                self.hum.isOn = true; self.setHum(true)
+                self.status.stringValue = result.motors.count == 2 ? "調律できました。鍵盤か「演奏」で試せます" : "片方のトリガーだけ調律できました"
+            } catch is CancellationError {
+            } catch {
+                guard let self = self else { return }
+                self.tuneTask = nil
+                self.stop()
+                self.alert("調律できませんでした", error)
+            }
+        }
+    }
+
     private func togglePause() {
         guard let playback = playback else { return }
         do {
             try playback.togglePause()
             pauseButton.title = playback.paused ? "再開" : "一時停止"
-            playButton.title = playback.paused ? "MIDI一時停止中" : "MIDI演奏中…"
+            playButton.title = playback.paused ? "一時停止中" : "演奏中…"
         } catch { stop(); status.stringValue = error.localizedDescription }
     }
 
@@ -513,6 +648,11 @@ final class PianoController: NSObject, NSWindowDelegate {
         let mode = motor.indexOfSelectedItem
         guard ready(triggers: MotorLevels.usesTriggers(mode) && mode != 6) else { return }
         begin(.manual(until: monotonicNow() + 1))
+        if humming(mode) {
+            startTuned(Score.song([ScoreNote(pitch: p, beats: 1.2)]), speed: 1)
+            highlight(p)
+            return
+        }
         if output(p, seconds: 1) { highlight(p) }
     }
 
@@ -549,8 +689,10 @@ final class PianoController: NSObject, NSWindowDelegate {
     }
 
     func stop() {
+        tuneTask?.cancel(); tuneTask = nil
+        tuneButton.isEnabled = true; if !loading { playButton.isEnabled = true }
         playback?.dispose()
-        playback = nil
+        playback = nil; playingSong = nil
         playing = .none
         driver.stop()
         if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
@@ -573,23 +715,24 @@ final class PianoController: NSObject, NSWindowDelegate {
         let error = driver.takeError()
         if !error.isEmpty { stop(); status.stringValue = error; return }
         switch playing {
-        case .none: break
+        case .none, .tuning: break
         case .manual(let end): if monotonicNow() >= end { stop() }
         case .audio:
             guard let audio = audio, let t = driver.audioPosition else { stop(); return }
             now.stringValue = String(format: "%.1f / %.1f 秒", t, audio.duration)
             progress.doubleValue = 100 * t / audio.duration
         case .midi:
-            guard let p = playback, let midi = midi else { return }
+            guard let p = playback, let song = playingSong else { return }
             if p.complete {
                 let message = p.error
                 stop()
-                status.stringValue = message.isEmpty ? "MIDIの再生が終了しました" : message
+                status.stringValue = message.isEmpty ? "再生が終了しました" : message
                 return
             }
             let t = p.position, pitch = p.pitch
             now.stringValue = String(format: "%.1f秒 / ", t) + (pitch < 0 ? "休符" : MidiSong.noteName(pitch))
-            progress.doubleValue = 100 * t / midi.duration
+            progress.doubleValue = 100 * t / song.duration
+            if midi == nil { for (i, k) in keys.enumerated() { k.lit = i == Score.key(pitch) } }
         case .score: scoreTick()
         }
     }

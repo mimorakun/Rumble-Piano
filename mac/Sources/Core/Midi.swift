@@ -10,7 +10,11 @@ final class MidiTone {
 }
 
 /// The highest sounding note over an interval. pitch -1 is a rest.
-struct MidiSlice { var start, end: Double; var pitch, velocity: Int }
+struct MidiSlice {
+    var start, end: Double; var pitch, velocity: Int
+    /// False when the same note simply continues from the previous slice.
+    var onset = true
+}
 /// track -1 means every part except drums.
 struct MidiPart { var name = ""; var track: Int; var channel = 0; var key: Int { track * 16 + channel } }
 
@@ -184,13 +188,15 @@ struct MidiSong {
         }
         edges.sort { ($0.time, $0.tone) < ($1.time, $1.tone) }
         var result: [MidiSlice] = [], active = [[Int]](repeating: [], count: 128)
-        var previous = 0.0, pos = 0
+        var previous = 0.0, pos = 0, sounding = -1
         while pos < edges.count {
             let t = edges[pos].time
             if t > previous {
                 let pitch = active.lastIndex { !$0.isEmpty } ?? -1
                 let velocity = pitch < 0 ? 0 : tones[active[pitch].last!].velocity
-                result.append(MidiSlice(start: previous, end: t, pitch: pitch, velocity: velocity))
+                let tone = pitch < 0 ? -1 : active[pitch].last!
+                result.append(MidiSlice(start: previous, end: t, pitch: pitch, velocity: velocity, onset: tone != sounding))
+                sounding = tone
             }
             while pos < edges.count && edges[pos].time == t {
                 let e = edges[pos], p = tones[e.tone].pitch

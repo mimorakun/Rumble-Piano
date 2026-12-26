@@ -39,6 +39,23 @@ enum Score {
     }
 }
 
+extension Score {
+    /// The same melody as a song, for playing through the MIDI engine. One beat is one second.
+    static func song(_ notes: [ScoreNote]) -> MidiSong {
+        let offsets = [0, 2, 4, 5, 7, 9, 11, 12]
+        var song = MidiSong()
+        for n in notes {
+            if n.pitch >= 0 {
+                song.tones.append(MidiTone(start: song.duration, end: song.duration + n.beats * 0.88, pitch: 60 + offsets[n.pitch], velocity: 127))
+            }
+            song.duration += n.beats
+        }
+        return song
+    }
+    /// Keyboard index for a MIDI pitch, or -1.
+    static func key(_ pitch: Int) -> Int { [0, 2, 4, 5, 7, 9, 11, 12].firstIndex(of: pitch - 60) ?? -1 }
+}
+
 /// Per-note levels for continuous vibration. Same file format as the Windows version.
 struct Calibration: Equatable {
     /// rows[note][motor]
