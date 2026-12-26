@@ -86,9 +86,11 @@ adb("push", "MIDI-demo.mid", "/sdcard/Download/MIDI-demo.mid")
 touch(where("MIDIを開く")); time.sleep(5); shot("picker")
 if find("MIDI-demo") is None:
     touch(where("Show roots")); time.sleep(2); touch(where("Downloads")); time.sleep(3)
-for _ in range(4):  # the list can still be loading when it first appears
+for attempt in range(4):  # older pickers react to a slower press on the thumbnail, not to the name
     if find("MIDI-demo.mid") is None: break
-    touch(where("MIDI-demo.mid")); time.sleep(4)
+    x, y = where("MIDI-demo.mid")
+    if attempt % 2: y = str(int(y) - 250)
+    adb("shell", "input", "swipe", x, y, x, y, "90"); time.sleep(4)
     if find("▶") is not None: break
 shot("midi")
 if find("振動させるパート（1 / 1）") is None:
