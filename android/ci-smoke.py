@@ -9,6 +9,7 @@ def adb(*a, binary=False):
 
 def nodes():
     for _ in range(5):
+        adb("shell", "rm", "-f", "/sdcard/ui.xml")
         adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
         text = adb("exec-out", "cat", "/sdcard/ui.xml")
         if "<hierarchy" in text:
@@ -75,9 +76,6 @@ touch(PLAY); time.sleep(3); shot("playing"); touch(PAUSE); time.sleep(1.5); shot
 a = text("秒   "); time.sleep(1); b = text("秒   ")
 print("INFO  一時停止した位置:", a)
 if text("再開") is None or a is None or a != b or a.startswith("0.0"):
-    print("INFO ", [n.get("text") for n in nodes() if n.get("text")])
-    print("\n".join("INFO  " + l for l in adb("logcat", "-d").splitlines() if "NuPlayer" in l or "ActivityTaskManager" in l or "ActivityManager" in l or "wm_" in l)[-9000:])
-    print("\n".join("INFO  " + l for l in adb("shell", "logcat", "-b", "events", "-d").splitlines() if "wm_" in l)[-5000:])
     sys.exit(f"FAIL  pause: {a} {b}")
 touch(PAUSE); time.sleep(1.5); touch(PAUSE); time.sleep(1.5)
 c = text("秒   "); print("INFO  再開後の位置:", c)

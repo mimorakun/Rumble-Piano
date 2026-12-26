@@ -336,6 +336,8 @@ public final class MainActivity extends Activity {
         player.togglePause();
         pause.setText(player.isPaused() ? "再開" : "一時停止");
         play.setText(player.isPaused() ? "一時停止中" : "演奏中…");
+        handler.removeCallbacks(ticker);
+        handler.post(ticker);
     }
 
     private void stop() {
@@ -370,7 +372,7 @@ public final class MainActivity extends Activity {
         keyboard.light(pitch < 0 ? -1 : pitch == 72 ? 72 : 60 + pitch % 12);
         now.setText(String.format(Locale.JAPAN, "%.1f / %.1f秒   %s", ms / 1000, p.durationMs() / 1000, pitch < 0 ? "休符" : MidiSong.noteName(pitch)));
         progress.setProgress((int) (1000 * ms / p.durationMs()));
-        handler.postDelayed(ticker, 30);
+        if (!p.isPaused()) handler.postDelayed(ticker, 30);
     }
 
     /** pitch -1 means the finger was lifted. */
