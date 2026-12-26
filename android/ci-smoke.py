@@ -72,7 +72,7 @@ def newest(count_before, step):
     alive(step)
 
 before = len(vibrations())
-touch(PLAY); time.sleep(3); shot("playing"); touch(PAUSE); time.sleep(1.5); shot("paused")
+touch(PLAY); time.sleep(2); touch(PAUSE); time.sleep(1.5); shot("paused")
 a = text("秒   "); time.sleep(1); b = text("秒   ")
 print("INFO  一時停止した位置:", a)
 if text("再開") is None or a is None or a != b or a.startswith("0.0"):
