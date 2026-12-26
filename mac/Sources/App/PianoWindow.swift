@@ -589,16 +589,21 @@ final class PianoController: NSObject, NSWindowDelegate {
         a.informativeText = "トリガーを強さを変えながら順に回し、その音をMacのマイクで測ります。約35秒かかります。\n\n・静かな場所で、スピーカーの音を止める\n・パッドをMacのすぐ横の机に置き、測定中は触らない\n\n録音は音の高さを調べるためだけに使い、保存も送信もしません。"
         a.addButton(withTitle: "調律を始める"); a.addButton(withTitle: "取消")
         a.beginSheetModal(for: window) { [weak self] code in
-            if code == .alertFirstButtonReturn { DispatchQueue.main.async { self?.tune() } }
+            if code == .alertFirstButtonReturn { DispatchQueue.main.async { self?.requestTuning() } }
         }
     }
 
-    private func tune() {
+    private func requestTuning() {
+        // Asked before tuning starts, because the permission dialog deactivates the app and that stops playback.
+        Task { [weak self] in
+            do { try await TriggerTuner.allowMicrophone(); self?.runTuning() } catch { self?.alert("調律できませんでした", error) }
+        }
+    }
+
+    private func runTuning() {
         stop()
         tuneTask = Task { [weak self] in
             do {
-                // Asked first, because the permission dialog deactivates the app and that stops playback.
-                try await TriggerTuner.allowMicrophone()
                 guard let self = self, !Task.isCancelled else { return }
                 self.begin(.tuning)
                 self.tuneButton.isEnabled = false; self.playButton.isEnabled = false
